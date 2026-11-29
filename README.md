@@ -17,7 +17,7 @@ EasyTest crea evaluaciones escritas inéditas (certámenes, pruebas, controles) 
 ## Instalación
 
 ```powershell
-git clone <URL-de-este-repositorio> easytest
+git clone https://github.com/Rodrigo4478/easytest-agente.git easytest
 cd easytest
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
