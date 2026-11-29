@@ -1,0 +1,14 @@
+# Entorno y secretos
+.venv/
+.env
+__pycache__/
+
+# Datos del docente: nunca se suben
+datos/*
+!datos/.gitkeep
+historial/*
+!historial/.gitkeep
+salidas/*
+!salidas/.gitkeep
+*.pdf
+*.docx
