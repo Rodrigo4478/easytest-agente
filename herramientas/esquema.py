@@ -50,6 +50,9 @@ class Version(BaseModel):
 
 
 class Meta(BaseModel):
+    cliente: str = Field(default="propio", pattern=r"^[a-z0-9][a-z0-9-]{1,39}$",
+                         description="Código del cliente (p. ej. 'udd-fen-01'): separa el historial; "
+                                     "sin nombres de personas. 'propio' = evaluaciones del responsable")
     institucion: str = "Universidad del Desarrollo"
     facultad: str = "Facultad de Economía y Negocios"
     carrera: str = "Ingeniería Comercial"

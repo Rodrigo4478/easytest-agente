@@ -3,6 +3,7 @@
 EasyTest crea evaluaciones escritas inéditas (certámenes, pruebas, controles) a partir de las evaluaciones pasadas del docente. Entrega por cada sección una **Prueba** y una **Pauta** en Word (.docx), con las ecuaciones escritas como ecuaciones nativas de Word.
 
 - **Anti-repetición:** compara cada pregunta nueva con el historial del curso.
+- **Historial por cliente:** cada evaluación lleva un código de cliente (`meta.cliente`, por defecto `propio`); un certamen se compara solo con el historial del mismo cliente y curso, y nunca usa material de otro cliente.
 - **Versiones por sección:** equivalentes en dificultad, cada una con su pauta.
 - **Aprobación obligatoria:** nada se exporta en limpio sin el «apruebo» del docente.
 - **La Prueba nunca contiene la pauta:** el exportador lo comprueba y borra el archivo si detecta una fuga.

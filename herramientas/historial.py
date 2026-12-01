@@ -3,12 +3,14 @@
 Uso:
   .venv\\Scripts\\python.exe herramientas\\historial.py importar <payload.json>
   .venv\\Scripts\\python.exe herramientas\\historial.py verificar <payload_nuevo.json>
-  .venv\\Scripts\\python.exe herramientas\\historial.py listar
+  .venv\\Scripts\\python.exe herramientas\\historial.py listar [cliente]
   .venv\\Scripts\\python.exe herramientas\\historial.py checkpoint <run_id> [estado] [proxima_accion]
   .venv\\Scripts\\python.exe herramientas\\historial.py aprobar <payload.json>   (solo por instrucción explícita del docente)
 
 'verificar' NO decide: entrega candidatos de repetición (regla determinística) para que
 Claude los juzgue y el docente confirme. Base: datos/easytest.sqlite
+Separación por cliente: 'verificar' compara SOLO con el historial del mismo cliente (meta.cliente)
+y del mismo curso; nunca lee ni muestra evaluaciones de otro cliente.
 """
 from __future__ import annotations
 
@@ -45,6 +47,10 @@ def conectar() -> sqlite3.Connection:
     CREATE TABLE IF NOT EXISTS runs(
         id TEXT PRIMARY KEY, estado TEXT, proxima_accion TEXT, actualizado TEXT, eventos TEXT);
     """)
+    # Migración: bases anteriores a la separación por cliente quedan como 'propio'.
+    if "cliente" not in [r[1] for r in c.execute("PRAGMA table_info(evaluaciones)")]:
+        with c:
+            c.execute("ALTER TABLE evaluaciones ADD COLUMN cliente TEXT NOT NULL DEFAULT 'propio'")
     return c
 
 
@@ -87,17 +93,24 @@ def firma_literal(q: Pregunta) -> str:
 def importar(path: str) -> dict:
     p = cargar(path)
     c = conectar()
+    previo = c.execute("SELECT cliente FROM evaluaciones WHERE id=?", (p.id,)).fetchone()
+    if previo and previo[0] != p.meta.cliente:
+        sys.exit(f"BLOCK: el id '{p.id}' ya pertenece a otro cliente; usa un id con el código del cliente "
+                 f"(p. ej. '{p.meta.cliente}-{p.id}'). No se sobrescribió nada.")
     with c:
-        c.execute("INSERT OR REPLACE INTO evaluaciones VALUES (?,?,?,?,?,?)",
+        c.execute("DELETE FROM preguntas WHERE eval_id=?", (p.id,))
+        c.execute("INSERT OR REPLACE INTO evaluaciones (id, curso, semestre, origen, importado, payload, cliente) "
+                  "VALUES (?,?,?,?,?,?,?)",
                   (p.id, p.meta.curso, p.meta.semestre, p.origen, datetime.now().isoformat(timespec="seconds"),
-                   p.model_copy(update={"meta": p.meta.model_copy(update={"profesores": "", "ayudantes": ""})}).model_dump_json()))
+                   p.model_copy(update={"meta": p.meta.model_copy(update={"profesores": "", "ayudantes": ""})}).model_dump_json(),
+                   p.meta.cliente))
         for v in p.versiones:
             for q in v.preguntas:
                 c.execute("INSERT OR REPLACE INTO preguntas VALUES (?,?,?,?,?,?,?,?)",
                           (p.id, v.etiqueta, q.numero, q.tema, firma_literal(q), firma_expr(q), firma_tareas(q),
                            q.enunciado + " || " + " || ".join(si.enunciado for si in q.subitems)))
     n = sum(len(v.preguntas) for v in p.versiones)
-    return {"importado": p.id, "semestre": p.meta.semestre, "preguntas": n}
+    return {"importado": p.id, "cliente": p.meta.cliente, "semestre": p.meta.semestre, "preguntas": n}
 
 
 def verificar(path: str) -> dict:
@@ -105,10 +118,11 @@ def verificar(path: str) -> dict:
     c = conectar()
     hist = c.execute("SELECT q.eval_id, q.version, q.numero, q.firma_literal, q.firma_expr, q.firma_tareas, q.texto "
                      "FROM preguntas q JOIN evaluaciones e ON e.id = q.eval_id "
-                     "WHERE q.eval_id != ? AND e.curso = ?", (p.id, p.meta.curso)).fetchall()
+                     "WHERE q.eval_id != ? AND e.curso = ? AND e.cliente = ?",
+                     (p.id, p.meta.curso, p.meta.cliente)).fetchall()
     if not hist:
-        sys.exit(f"BLOCK: no hay evaluaciones históricas del curso '{p.meta.curso}'. "
-                 "Se requiere al menos 1 evaluación pasada antes de generar.")
+        sys.exit(f"BLOCK: no hay evaluaciones históricas del curso '{p.meta.curso}' para el cliente "
+                 f"'{p.meta.cliente}'. Se requiere al menos 1 evaluación pasada de ese cliente antes de generar.")
     candidatos = []
     for v in p.versiones:
         for q in v.preguntas:
@@ -124,14 +138,16 @@ def verificar(path: str) -> dict:
                 if motivos:
                     candidatos.append({"nueva": f"{v.etiqueta} P{q.numero}", "historica": f"{eid} {ver} P{num}",
                                        "motivos": motivos, "texto_historico": texto})
-    return {"payload": p.id, "preguntas_historicas": len(hist), "candidatos": candidatos,
+    return {"payload": p.id, "cliente": p.meta.cliente, "preguntas_historicas": len(hist), "candidatos": candidatos,
             "nota": "Sin candidatos NO implica originalidad: Claude debe juzgar reformulaciones equivalentes."}
 
 
-def listar() -> list:
+def listar(cliente: str | None = None) -> list:
     c = conectar()
-    return [dict(zip(("id", "curso", "semestre", "origen", "importado"), r))
-            for r in c.execute("SELECT id, curso, semestre, origen, importado FROM evaluaciones ORDER BY semestre")]
+    sql = "SELECT cliente, id, curso, semestre, origen, importado FROM evaluaciones"
+    filas = c.execute(sql + (" WHERE cliente = ?" if cliente else "") + " ORDER BY cliente, semestre",
+                      (cliente,) if cliente else ())
+    return [dict(zip(("cliente", "id", "curso", "semestre", "origen", "importado"), r)) for r in filas]
 
 
 def hash_payload(path: str | Path) -> str:
@@ -188,7 +204,7 @@ if __name__ == "__main__":
     elif cmd == "verificar" and args:
         r = verificar(args[0])
     elif cmd == "listar":
-        r = listar()
+        r = listar(args[0] if args else None)
     elif cmd == "aprobar" and args:
         r = aprobar(args[0])
     elif cmd == "checkpoint" and args:
