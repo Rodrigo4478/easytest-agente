@@ -186,6 +186,9 @@ def checkpoint(run_id: str, estado: str | None = None, proxima: str | None = Non
         sys.exit(f"Estado inválido. Usa uno de: {', '.join(ESTADOS)}")
     if estado == "APROBADO" and not _interno:
         sys.exit("Usa 'aprobar <payload.json>': la aprobación debe quedar vinculada al contenido exacto.")
+    if estado == "CREADO" and row:
+        sys.exit(f"BLOCK: el run '{run_id}' ya existe (estado {row[0]}). Usa el siguiente número libre "
+                 f"(r<n+1>) para un trabajo nuevo, o retoma este con 'checkpoint {run_id}'. No se registró nada.")
     ahora = datetime.now().isoformat(timespec="seconds")
     eventos = json.loads(row[3]) if row else []
     eventos.append({"t": ahora, "estado": estado, "proxima_accion": proxima or ""})

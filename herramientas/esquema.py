@@ -29,12 +29,24 @@ class Pregunta(BaseModel):
     numero: int
     puntaje: int
     tema: str = Field(description="p. ej. 'funciones: preimagen y evaluación', 'dominio e intersecciones'")
+    titulo: str = Field(default="", description="Encabezado visible (p. ej. 'Comentes', 'Ejercicio 1'); vacío = 'Pregunta <n>'")
     enunciado: str = Field(description="Enunciado común de la pregunta; LaTeX entre $...$")
+    instruccion: str = Field(default="Determine:", description="Línea antes de los sub-ítems en la Prueba; vacío = sin línea")
+    elegir: int | None = Field(default=None, gt=0, description="El estudiante elige solo N sub-ítems (p. ej. 5 de 8 comentes); "
+                                                               "todos deben tener el mismo puntaje y puntaje = N × ese puntaje")
+    por_pagina: int | None = Field(default=None, gt=0, description="Prueba: N sub-ítems por página, cada uno con su "
+                                                                    "recuadro de respuesta (p. ej. 2 comentes por página)")
     subitems: list[SubItem]
 
     @model_validator(mode="after")
     def _suma(self):
-        s = sum(si.puntaje for si in self.subitems)
+        if self.elegir:
+            pts = {si.puntaje for si in self.subitems}
+            if len(pts) != 1 or self.elegir > len(self.subitems):
+                raise ValueError(f"Pregunta {self.numero}: con 'elegir' todos los sub-ítems deben valer lo mismo y elegir <= n° de sub-ítems")
+            s = self.elegir * pts.pop()
+        else:
+            s = sum(si.puntaje for si in self.subitems)
         if s != self.puntaje:
             raise ValueError(f"Pregunta {self.numero}: sub-ítems suman {s}, declarado {self.puntaje}")
         for si in self.subitems:

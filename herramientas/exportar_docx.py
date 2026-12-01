@@ -24,7 +24,7 @@ from docx.enum.section import WD_SECTION
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.oxml import parse_xml
-from docx.shared import Cm, Pt
+from docx.shared import Cm, Pt, RGBColor
 from latex2mathml.converter import convert as latex_a_mathml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -266,7 +266,9 @@ def bloque_con_math(nuevo_par, texto: str, indent: float = 0, prefijo: str = "",
     for i, t in enumerate(trozos):
         if not t:
             continue
-        if i % 2 and not va_como_texto(t) and (solo_math or es_alta(t)):
+        # Sin texto propio: toda fórmula en presentación; con prefijo («Respuesta:»), solo si es alta o lleva fracción.
+        display = es_alta(t) or (solo_math and (not prefijo or r"\frac" in t))
+        if i % 2 and not va_como_texto(t) and display:
             d = nuevo_par()
             d.paragraph_format.left_indent = Pt(indent + (18 if hay_texto else 0))
             par_display(d, t)
@@ -325,6 +327,10 @@ def fila_paso(t, puntos: str = "", sombreado: bool = False):
     return row.cells[0]
 
 
+def nombre_pregunta(q) -> str:
+    return q.titulo or f"Pregunta {q.numero}"
+
+
 def resumen_respuestas(doc, v: Version):
     """Primera página de la pauta: todas las respuestas finales en una tabla, para corregir rápido."""
     doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
@@ -336,53 +342,121 @@ def resumen_respuestas(doc, v: Version):
     for j, h in enumerate(("Pregunta", "Ítem", "Puntaje", "Respuesta final")):
         t.cell(0, j).paragraphs[0].add_run(h).bold = True
     for i, (q, si) in enumerate(filas, 1):
-        t.cell(i, 0).text, t.cell(i, 1).text, t.cell(i, 2).text = str(q.numero), f"{si.letra})", f"{si.puntaje} pts"
+        t.cell(i, 0).text, t.cell(i, 1).text, t.cell(i, 2).text = q.titulo or str(q.numero), f"{si.letra})", f"{si.puntaje} pts"
         bloque_con_math(_par_celda(t.cell(i, 3)), si.respuesta_final, sufijo=" ⚠" if si.requiere_revision else "")
     for row in t.rows:
         for c, w in zip(row.cells, (Cm(2.2), Cm(1.4), Cm(2.0), Cm(10.9))):
             c.width = w
 
 
-def preguntas(doc, p: EvaluationPayload, v: Version, es_pauta: bool):
+def preguntas(doc, p: EvaluationPayload, v: Version, es_pauta: bool, base: Path = ROOT):
     if es_pauta:
         resumen_respuestas(doc, v)
-        return pauta_preguntas(doc, v)
+        return pauta_preguntas(doc, v, base)
     for q in v.preguntas:
         doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
         encabezado_inst(doc, p.meta)
         h = doc.add_table(rows=1, cols=2)
-        h.cell(0, 0).paragraphs[0].add_run(f"Pregunta {q.numero} ({q.puntaje} PUNTOS)").bold = True
-        h.cell(0, 1).paragraphs[0].add_run(f"Puntaje Obtenido Pregunta {q.numero}: ______").bold = True
+        h.cell(0, 0).paragraphs[0].add_run(f"{nombre_pregunta(q)} ({q.puntaje} PUNTOS)").bold = True
+        h.cell(0, 1).paragraphs[0].add_run(f"Puntaje Obtenido {nombre_pregunta(q)}: ______").bold = True
         bloque_con_math(doc.add_paragraph, q.enunciado)
-        doc.add_paragraph("Determine:")
+        if q.instruccion:
+            doc.add_paragraph(q.instruccion)
+        if q.por_pagina:
+            prueba_paginada(doc, p, q)
+            continue
         for si in q.subitems:
             bloque_con_math(doc.add_paragraph, si.enunciado, indent=18, prefijo=f"{si.letra}) ",
                             sufijo=f"   ({si.puntaje} pts)")[0].paragraph_format.space_before = Pt(6)
-        for linea in (f"DESARROLLO PREGUNTA {q.numero}", "(USE ANVERSO Y REVERSO DE LA HOJA)"):
+        for linea in (f"DESARROLLO {nombre_pregunta(q).upper()}", "(USE ANVERSO Y REVERSO DE LA HOJA)"):
             d = doc.add_paragraph()
             d.alignment = WD_ALIGN_PARAGRAPH.CENTER
             d.add_run(linea).bold = True
 
 
-def pauta_preguntas(doc, v: Version):
+ALTO_UTIL_CM = 23.5  # alto útil de la página (carta, márgenes de 2,54 cm), menos un pequeño margen de seguridad
+
+
+def recuadro_respuesta(doc, alto_cm: float):
+    """Recuadro con borde y alto fijo para que el estudiante responda debajo del enunciado."""
+    t = doc.add_table(rows=1, cols=1)
+    t.style = "Table Grid"
+    t.alignment = WD_TABLE_ALIGNMENT.CENTER
+    tr = t.rows[0]._tr.get_or_add_trPr()
+    tr.append(parse_xml(f'<w:trHeight {NS_W} w:val="{int(alto_cm * 567)}" w:hRule="exact"/>'))
+    tr.append(parse_xml(f'<w:cantSplit {NS_W}/>'))
+    r = t.cell(0, 0).paragraphs[0].add_run("Respuesta:")
+    r.italic, r.font.size = True, Pt(9)
+    t.cell(0, 0).width = Cm(16.5)
+    return t
+
+
+def prueba_paginada(doc, p: EvaluationPayload, q):
+    """Sub-ítems de a q.por_pagina por página, cada uno seguido de su recuadro de respuesta. La primera página
+    comparte espacio con el encabezado y el enunciado, por eso sus recuadros son más bajos."""
+    grupos = [q.subitems[i:i + q.por_pagina] for i in range(0, len(q.subitems), q.por_pagina)]
+    for g, grupo in enumerate(grupos):
+        if g:
+            doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+        # Espacio disponible: página completa menos encabezado+enunciado (1ª) y ~2,6 cm por enunciado de sub-ítem.
+        libre = ALTO_UTIL_CM - (6.5 if g == 0 else 0.8) - 2.6 * len(grupo)
+        alto = max(4.0, min(10.0, libre / q.por_pagina))
+        for si in grupo:
+            cab = bloque_con_math(doc.add_paragraph, si.enunciado, prefijo=f"{si.letra}) ", prefijo_bold=True,
+                                  sufijo=f"   ({si.puntaje} pts)")
+            cab[0].paragraph_format.space_before = Pt(10)
+            for par in cab:
+                par.paragraph_format.keep_with_next = True
+            recuadro_respuesta(doc, alto)
+
+
+def imagen_paso(celda_par, spec: dict, base: Path):
+    """Paso de pauta '@imagen {"ruta": "graficos/x.png", "ancho_cm": 14}': gráfico (PNG) dentro de la fila del paso.
+    La ruta es relativa a la carpeta del payload."""
+    ruta = (base / spec["ruta"]).resolve()
+    if not ruta.is_file():
+        sys.exit(f"FAIL: no existe la imagen {ruta}")
+    par = celda_par()
+    par.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    par.add_run().add_picture(str(ruta), width=Cm(float(spec.get("ancho_cm", 14))))
+    if spec.get("pie"):
+        bloque_con_math(celda_par, spec["pie"])[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+
+def pauta_preguntas(doc, v: Version, base: Path = ROOT):
     """Pauta continua (sin páginas casi vacías): cada sub-ítem junto a su solución, pasos en tabla con el
     puntaje alineado a la derecha y la respuesta destacada al final."""
     for q in v.preguntas:
+        # Cada pregunta empieza en página nueva, con una franja de título.
+        doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
         h = doc.add_paragraph()
-        h.paragraph_format.space_before, h.paragraph_format.keep_with_next = Pt(14), True
-        r = h.add_run(f"PREGUNTA {q.numero}  ({q.puntaje} puntos)")
+        h.paragraph_format.keep_with_next = True
+        h.paragraph_format.space_after = Pt(8)
+        h._p.get_or_add_pPr().append(parse_xml(f'<w:shd {NS_W} w:val="clear" w:color="auto" w:fill="1F3864"/>'))
+        extra = f"; elegir {q.elegir} de {len(q.subitems)}" if q.elegir else ""
+        r = h.add_run(f" {nombre_pregunta(q).upper()}  ({q.puntaje} puntos{extra})")
         r.bold, r.font.size = True, Pt(13)
+        r.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
         for par in bloque_con_math(doc.add_paragraph, q.enunciado):
             par.paragraph_format.keep_with_next = True
-        for si in q.subitems:
+            for run in par.runs:
+                run.italic = True
+        for n, si in enumerate(q.subitems):
             cab = bloque_con_math(doc.add_paragraph, si.enunciado, prefijo=f"{si.letra}) ", prefijo_bold=True,
                                   sufijo=f"   ({si.puntaje} pts)")
-            cab[0].paragraph_format.space_before = Pt(8)
+            cab[0].paragraph_format.space_before = Pt(18 if n else 8)
+            if n:  # línea separadora sobre cada sub-ítem
+                cab[0]._p.get_or_add_pPr().append(parse_xml(
+                    f'<w:pBdr {NS_W}><w:top w:val="single" w:sz="8" w:space="8" w:color="1F3864"/></w:pBdr>'))
             for par in cab:
                 par.paragraph_format.keep_with_next = True
             t = None
             for k, paso in enumerate(si.desarrollo):
                 pts = f"{si.puntajes_parciales[k]} P" if k < len(si.puntajes_parciales) else ""
+                if paso.startswith("@imagen "):
+                    t = t or tabla_pasos(doc)
+                    imagen_paso(_par_celda(fila_paso(t, pts)), json.loads(paso[len("@imagen "):]), base)
+                    continue
                 if paso.startswith("@tabla "):
                     spec = json.loads(paso[len("@tabla "):])
                     if spec.get("titulo"):
@@ -401,17 +475,22 @@ def pauta_preguntas(doc, v: Version):
             t = t or tabla_pasos(doc)
             bloque_con_math(_par_celda(fila_paso(t, f"{si.puntaje} pts", sombreado=True)), si.respuesta_final,
                             prefijo="Respuesta: ", prefijo_bold=True)
+            # El sub-ítem no se parte entre páginas: todas las filas, salvo la última, quedan con la siguiente.
+            for row in t.rows[:-1]:
+                for c in row.cells:
+                    for par in c.paragraphs:
+                        par.paragraph_format.keep_with_next = True
             if si.requiere_revision:
                 rv = doc.add_paragraph().add_run(f"⚠ REQUIERE REVISIÓN DOCENTE: {si.nota_revision}")
                 rv.bold = True
 
 
-def construir(p: EvaluationPayload, v: Version, es_pauta: bool, borrador: bool, destino: Path):
+def construir(p: EvaluationPayload, v: Version, es_pauta: bool, borrador: bool, destino: Path, base: Path = ROOT):
     doc = Document()
     st = doc.styles["Normal"]
     st.font.name, st.font.size = "Arial", Pt(11)
     portada(doc, p, v, borrador, es_pauta)
-    preguntas(doc, p, v, es_pauta)
+    preguntas(doc, p, v, es_pauta, base)
     pie(doc, p.meta)
     doc.save(destino)
 
@@ -461,8 +540,9 @@ def exportar(path: str, borrador: bool) -> dict:
     res = {"run": p.id, "borrador": borrador, "archivos": []}
     for v in p.versiones:
         prueba, pauta = out / f"Prueba_{v.etiqueta}.docx", out / f"Pauta_{v.etiqueta}.docx"
-        construir(p, v, False, borrador, prueba)
-        construir(p, v, True, borrador, pauta)
+        base = Path(path).resolve().parent
+        construir(p, v, False, borrador, prueba, base)
+        construir(p, v, True, borrador, pauta, base)
         # Guardrail: ninguna respuesta final ni paso de desarrollo puede aparecer en la Prueba.
         txt = texto_docx(prueba)
         fugas = []

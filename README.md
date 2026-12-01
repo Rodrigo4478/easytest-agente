@@ -1,4 +1,4 @@
-# EasyTest — agente de evaluaciones para Claude Code
+# EasyTest — agente de evaluaciones para Claude Code (y Codex)
 
 EasyTest crea evaluaciones escritas inéditas (certámenes, pruebas, controles) a partir de las evaluaciones pasadas del docente. Entrega por cada sección una **Prueba** y una **Pauta** en Word (.docx), con las ecuaciones escritas como ecuaciones nativas de Word.
 
@@ -42,11 +42,16 @@ El agente:
 
 Los datos de la portada (institución, facultad, carrera, sede) se pueden cambiar en el campo `meta` de cada evaluación; pídeselo al agente.
 
+## Uso en Codex
+
+Codex lee [`AGENTS.md`](AGENTS.md), que remite a las mismas instrucciones de la skill. Pídele la evaluación en lenguaje natural (no hay comando `/easytest`). En Windows, el sandbox de Codex no puede ejecutar un Python instalado solo para tu usuario: instala Python «para todos los usuarios» o usa el permiso de acceso completo mientras trabajas. El envío por correo y la revisión visual dependen de las herramientas disponibles en Codex; si faltan, el agente lo dice y entrega las rutas de los archivos. Detalles en `AGENTS.md`.
+
 ## Estructura
 
 | Carpeta | Contenido |
 |---|---|
 | `.claude\skills\easytest\SKILL.md` | Instrucciones del agente |
+| `AGENTS.md` | Punto de entrada para Codex y otros agentes |
 | `herramientas\` | Scripts de Python: esquema, historial, exportación a Word, revisión visual, adjuntos |
 | `historial\` | Evaluaciones pasadas en JSON (las tuyas; no se suben al repositorio) |
 | `datos\` | Base SQLite con el historial y el estado de cada trabajo (local) |
